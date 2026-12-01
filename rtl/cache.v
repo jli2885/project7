@@ -96,6 +96,66 @@ module cache (
     reg       lru   [DEPTH - 1:0];
 
     // Fill in your implementation here.
+    // State machine
+    localparam [2:0] IDLE = 3'b000,
+    LOOKUP = 3'b001,
+    FETCH = 3'b010,
+    UPDATE = 3'b011,
+    WRITE_MEM = 3'b100;
+
+    reg [2:0] state;
+    reg [2:0] next_state;
+
+    
+
+    // ---------------------------------------------------------------------
+    // State register (synchronous, active-high reset)
+    // ---------------------------------------------------------------------
+    always @(posedge i_clk) begin
+        if (i_rst) state <= IDLE;
+        else       state <= next_state;
+    end
+
+    // ---------------------------------------------------------------------
+    // Next-state logic
+    // ---------------------------------------------------------------------
+    always @(*) begin
+        next_state = state;
+        case (state)
+            IDLE: begin
+                if (i_req_ren | i_req_wen)
+                    next_state = LOOKUP;
+            end
+
+            LOOKUP: begin
+                if (miss)
+                    next_state = FETCH;
+                else if (is_write)
+                    next_state = WRITE_MEM;
+                else
+                    next_state = IDLE;
+            end
+
+            FETCH: begin
+                if (fetch_done)
+                    next_state = UPDATE;
+            end
+
+            UPDATE: begin
+                if (is_write)
+                    next_state = WRITE_MEM;
+                else
+                    next_state = IDLE;
+            end
+
+            WRITE_MEM: begin
+                if (mem_write_done)
+                    next_state = IDLE;
+            end
+
+            default: next_state = IDLE;
+        endcase
+    end
 endmodule
 
 `default_nettype wire
