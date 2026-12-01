@@ -14,8 +14,7 @@ module MEM (
 
     // Data from/to dmem
     input wire [31:0] i_dmem_rdata,
-    input wire        i_dmem_ready,
-    input wire        i_dmem_valid,
+    input i_dmem_busy,
     output wire        o_dmem_ren,
     output wire        o_dmem_wen,
     output wire [31:0] o_dmem_addr,
@@ -28,8 +27,7 @@ module MEM (
     mem_control mem_ctrl (
         .i_clk(i_clk),
         .i_rst(i_rst),
-        .i_dmem_ready(i_dmem_ready),
-        .i_dmem_valid(i_dmem_valid),
+        .i_dmem_busy(i_dmem_busy),
         .mem_read(MemRead),
         .mem_write(MemWrite),
         .access_valid(access_valid),
@@ -39,7 +37,6 @@ module MEM (
         .response_fire(response_fire),
         .mem_stall(mem_stall)
     );
-
     
     Data_Memory data_mem (
         .MemRead(MemRead),
