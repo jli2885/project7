@@ -109,7 +109,6 @@ module cache (
     reg saved_write, saved_way;
     reg [2:0] fetch_count;
     reg [1:0] fill_word;
-    reg write_sent;
     reg [31:0] wb_addr [0:1];
     reg [31:0] wb_data [0:1];
     reg wb_head, wb_tail;
@@ -137,7 +136,6 @@ module cache (
     wire start_refill;
     wire word_received;
     wire fetch_done;
-    wire mem_write_accept;
     wire mem_write_done;
     wire write_done;
     wire write_way;
@@ -174,9 +172,8 @@ module cache (
     assign word_received = (state == FETCH) && i_mem_valid &&
                            (fetch_count > {1'b0, fill_word});
     assign fetch_done = word_received && fill_word == 2'd3;
-    assign mem_write_accept = (state == WRITE_MEM) && !write_sent && !wb_valid && i_mem_ready;
-    assign mem_write_done = (state == WRITE_MEM) && write_sent && i_mem_ready;
-    assign write_done = write_hit_done || mem_write_accept;
+    assign mem_write_done = !i_rst && (state == WRITE_MEM) && !wb_valid && i_mem_ready;
+    assign write_done = write_hit_done || mem_write_done;
     assign write_way = (state == IDLE) ? hit1 : saved_way;
     assign wb_valid = (wb_count != 2'd0);
     assign wb_full = (wb_count == 2'd2);
@@ -184,8 +181,8 @@ module cache (
     assign direct_write = write_hit && !wb_valid && i_mem_ready;
     assign wb_push =write_hit_done && !direct_write;
     assign commit_line = state == UPDATE_CACHE;
-    assign used = read_hit || write_hit_done || ((state == LOOKUP) && hit && !saved_write) || commit_line || mem_write_accept;
-    assign used_way = (commit_line || mem_write_accept) ? saved_way : hit1;
+    assign used = read_hit || write_hit_done || ((state == LOOKUP) && hit && !saved_write) || commit_line || mem_write_done;
+    assign used_way = (commit_line || mem_write_done) ? saved_way : hit1;
     assign old_data = (state == IDLE) ? hit_data : saved_data;
     assign new_data = (state == IDLE) ? i_req_wdata : saved_wdata;
     assign write_mask = (state == IDLE) ? i_req_mask : saved_mask;
@@ -199,7 +196,7 @@ module cache (
     assign o_busy = !i_rst && ((state != IDLE) || capture);
     assign o_res_rdata = hit ? hit_data : 32'b0;
     assign o_mem_ren = !i_rst && i_mem_ready && (state == FETCH) && (fetch_count != 3'd4) && !wb_valid;
-    assign o_mem_wen = !i_rst && i_mem_ready && (wb_valid || ((state == WRITE_MEM) && !write_sent) || (write_hit && !wb_valid));
+    assign o_mem_wen = !i_rst && i_mem_ready && (wb_valid || (state == WRITE_MEM) || (write_hit && !wb_valid));
     assign o_mem_addr = wb_valid ? wb_addr[wb_head] : (state == FETCH) ? {saved_addr[31:4], fetch_count[1:0], 2'b00} :
                                                       (state == WRITE_MEM) ? saved_addr : i_req_addr;
     assign o_mem_wdata = wb_valid ? wb_data[wb_head] : merged_data;
@@ -249,7 +246,6 @@ module cache (
             saved_way <= 1'b0;
             fetch_count <= 3'd0;
             fill_word <= 2'b0;
-            write_sent <= 1'b0;
             wb_head <= 1'b0;
             wb_tail <= 1'b0;
             wb_count <= 2'd0;
@@ -261,9 +257,6 @@ module cache (
             saved_write <= capture ? i_req_wen : saved_write;
             saved_way <= miss ? victim : (state == LOOKUP) ? (hit ? hit1 : victim) : saved_way;
             fill_word <= start_refill ? 2'd0 : (word_received && !fetch_done) ? fill_word + 2'd1 : fill_word;
-            write_sent <= (state != WRITE_MEM) ? 1'b0 :
-                          mem_write_done ? 1'b0 :
-                          mem_write_accept ? 1'b1 : write_sent;
             wb_head <= wb_pop ? ~wb_head : wb_head;
             wb_tail <= wb_push ? ~wb_tail : wb_tail;
             wb_count <= (wb_push && !wb_pop) ? wb_count + 2'd1 :
