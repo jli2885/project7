@@ -107,10 +107,9 @@ module cache (
     reg [31:0] saved_addr, saved_wdata;
     reg [3:0] saved_mask;
     reg saved_write, saved_way;
-    reg [2:0] fetch_count; // Number of accepted refill requests (0..4).
+    reg [2:0] fetch_count;
     reg [1:0] fill_word;
     reg write_sent;
-    // Two-entry FIFO for accepted CPU writes awaiting memory acceptance.
     reg [31:0] wb_addr [0:1];
     reg [31:0] wb_data [0:1];
     reg wb_head, wb_tail;
@@ -135,6 +134,7 @@ module cache (
     wire capture;
     wire miss;
     wire lookup_miss;
+    wire start_refill;
     wire word_received;
     wire fetch_done;
     wire mem_write_accept;
@@ -170,11 +170,10 @@ module cache (
     assign capture = miss || (write_hit && !write_hit_done);
     assign miss = (state == IDLE) && request && !hit;
     assign lookup_miss = state == LOOKUP && !hit;
-    // Memory returns read transactions in issue order.
+    assign start_refill = miss || lookup_miss;
     assign word_received = (state == FETCH) && i_mem_valid &&
                            (fetch_count > {1'b0, fill_word});
     assign fetch_done = word_received && fill_word == 2'd3;
-    // Accept once, then wait until memory is ready again.
     assign mem_write_accept = (state == WRITE_MEM) && !write_sent && !wb_valid && i_mem_ready;
     assign mem_write_done = (state == WRITE_MEM) && write_sent && i_mem_ready;
     assign write_done = write_hit_done || mem_write_accept;
@@ -209,7 +208,7 @@ module cache (
     always @(*) begin
         case (state)
             IDLE: 
-                next_state = capture ? LOOKUP : IDLE;
+                next_state = miss ? FETCH : (capture ? LOOKUP : IDLE);
             LOOKUP: 
                 next_state = hit ? (saved_write ? WRITE_MEM : IDLE) : FETCH;
             FETCH: 
@@ -230,9 +229,9 @@ module cache (
             localparam [S-1:0] SET_INDEX = g;
             wire selected = (idx == SET_INDEX);
             always @(posedge i_clk) begin
-                valid[g][0] <= i_rst ? 1'b0 : (lookup_miss && selected && !victim) ? 1'b0 :
+                valid[g][0] <= i_rst ? 1'b0 : (start_refill && selected && !victim) ? 1'b0 :
                                               (commit_line && selected && !saved_way) ? 1'b1 : valid[g][0];
-                valid[g][1] <= i_rst ? 1'b0 : (lookup_miss && selected && victim) ? 1'b0 : 
+                valid[g][1] <= i_rst ? 1'b0 : (start_refill && selected && victim) ? 1'b0 : 
                                               (commit_line && selected && saved_way) ? 1'b1 : valid[g][1];
                 lru[g] <= i_rst ? 1'b0 : (used && selected) ? used_way : lru[g];
             end
@@ -260,8 +259,8 @@ module cache (
             saved_wdata <= capture ? i_req_wdata : saved_wdata;
             saved_mask <= capture ? i_req_mask : saved_mask;
             saved_write <= capture ? i_req_wen : saved_write;
-            saved_way <= (state == LOOKUP) ? (hit ? hit1 : victim) : saved_way;
-            fill_word <= lookup_miss ? 2'd0 : (word_received && !fetch_done) ? fill_word + 2'd1 : fill_word;
+            saved_way <= miss ? victim : (state == LOOKUP) ? (hit ? hit1 : victim) : saved_way;
+            fill_word <= start_refill ? 2'd0 : (word_received && !fetch_done) ? fill_word + 2'd1 : fill_word;
             write_sent <= (state != WRITE_MEM) ? 1'b0 :
                           mem_write_done ? 1'b0 :
                           mem_write_accept ? 1'b1 : write_sent;
@@ -273,7 +272,7 @@ module cache (
                 wb_addr[wb_tail] <= i_req_addr;
                 wb_data[wb_tail] <= merged_data;
             end
-            fetch_count <= lookup_miss ? 3'd0 : o_mem_ren ? fetch_count + 3'd1 : fetch_count;
+            fetch_count <= start_refill ? 3'd0 : o_mem_ren ? fetch_count + 3'd1 : fetch_count;
             if (word_received && !saved_way) 
                 datas0[idx][fill_word] <= i_mem_rdata;
             if (word_received && saved_way) 
