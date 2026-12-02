@@ -180,7 +180,7 @@ module cache (
     assign wb_pop = wb_valid && i_mem_ready && !i_rst;
     assign direct_write = write_hit && !wb_valid && i_mem_ready;
     assign wb_push =write_hit_done && !direct_write;
-    assign commit_line = state == UPDATE_CACHE;
+    assign commit_line = fetch_done;
     assign used = read_hit || write_hit_done || ((state == LOOKUP) && hit && !saved_write) || commit_line || mem_write_done;
     assign used_way = (commit_line || mem_write_done) ? saved_way : hit1;
     assign old_data = (state == IDLE) ? hit_data : saved_data;
@@ -209,7 +209,7 @@ module cache (
             LOOKUP: 
                 next_state = hit ? (saved_write ? WRITE_MEM : IDLE) : FETCH;
             FETCH: 
-                next_state = fetch_done ? UPDATE_CACHE : FETCH;
+                next_state = fetch_done ? (saved_write ? WRITE_MEM : IDLE) : FETCH;
             UPDATE_CACHE: 
                 next_state = saved_write ? WRITE_MEM : IDLE;
             WRITE_MEM: 
