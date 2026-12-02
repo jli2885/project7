@@ -106,9 +106,11 @@ module cache (
     reg [2:0] state, next_state;
     reg [31:0] saved_addr, saved_wdata;
     reg [3:0] saved_mask;
-    reg saved_write, saved_way, waiting_data;
+    reg saved_write, saved_way;
+    reg [2:0] fetch_count; // Number of accepted refill requests (0..4).
     reg [1:0] fill_word;
     reg write_sent;
+    // Two-entry FIFO for accepted CPU writes awaiting memory acceptance.
     reg [31:0] wb_addr [0:1];
     reg [31:0] wb_data [0:1];
     reg wb_head, wb_tail;
@@ -168,8 +170,11 @@ module cache (
     assign capture = miss || (write_hit && !write_hit_done);
     assign miss = (state == IDLE) && request && !hit;
     assign lookup_miss = state == LOOKUP && !hit;
-    assign word_received = (state == FETCH) && i_mem_valid && (waiting_data || (!wb_valid && i_mem_ready));
+    // Memory returns read transactions in issue order.
+    assign word_received = (state == FETCH) && i_mem_valid &&
+                           (fetch_count > {1'b0, fill_word});
     assign fetch_done = word_received && fill_word == 2'd3;
+    // Accept once, then wait until memory is ready again.
     assign mem_write_accept = (state == WRITE_MEM) && !write_sent && !wb_valid && i_mem_ready;
     assign mem_write_done = (state == WRITE_MEM) && write_sent && i_mem_ready;
     assign write_done = write_hit_done || mem_write_accept;
@@ -194,9 +199,9 @@ module cache (
 
     assign o_busy = !i_rst && ((state != IDLE) || capture);
     assign o_res_rdata = hit ? hit_data : 32'b0;
-    assign o_mem_ren = !i_rst && i_mem_ready && (state == FETCH) && !waiting_data && !wb_valid;
+    assign o_mem_ren = !i_rst && i_mem_ready && (state == FETCH) && (fetch_count != 3'd4) && !wb_valid;
     assign o_mem_wen = !i_rst && i_mem_ready && (wb_valid || ((state == WRITE_MEM) && !write_sent) || (write_hit && !wb_valid));
-    assign o_mem_addr = wb_valid ? wb_addr[wb_head] : (state == FETCH) ? {saved_addr[31:4], fill_word, 2'b00} :
+    assign o_mem_addr = wb_valid ? wb_addr[wb_head] : (state == FETCH) ? {saved_addr[31:4], fetch_count[1:0], 2'b00} :
                                                       (state == WRITE_MEM) ? saved_addr : i_req_addr;
     assign o_mem_wdata = wb_valid ? wb_data[wb_head] : merged_data;
 
@@ -243,7 +248,7 @@ module cache (
             saved_mask <= 4'b0;
             saved_write <= 1'b0;
             saved_way <= 1'b0;
-            waiting_data <= 1'b0;
+            fetch_count <= 3'd0;
             fill_word <= 2'b0;
             write_sent <= 1'b0;
             wb_head <= 1'b0;
@@ -268,8 +273,7 @@ module cache (
                 wb_addr[wb_tail] <= i_req_addr;
                 wb_data[wb_tail] <= merged_data;
             end
-            waiting_data <= (lookup_miss || word_received) ? 1'b0 : 
-                            (state == FETCH && !wb_valid && i_mem_ready) ? 1'b1 : waiting_data;
+            fetch_count <= lookup_miss ? 3'd0 : o_mem_ren ? fetch_count + 3'd1 : fetch_count;
             if (word_received && !saved_way) 
                 datas0[idx][fill_word] <= i_mem_rdata;
             if (word_received && saved_way) 
