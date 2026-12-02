@@ -293,6 +293,11 @@ module hart #(
     wire [31:0] wb_data;
     wire mem_stall;
 
+    wire [31:0] icache_req_addr;
+    wire [31:0] dcache_req_addr;
+    wire [31:0] dcache_req_wdata;
+    wire [3:0] dcache_req_mask;
+
     // Hazard Detection Unit
     
     HDU u_hdu(
@@ -365,21 +370,21 @@ module hart #(
     );
 
     // I-Cache
-    I_Cache u_icache(
+    cache u_icache(
         .i_clk(i_clk),
         .i_rst(i_rst),
-        .i_imem_ready(i_imem_ready),
-        .i_imem_valid(i_imem_valid),
-        .i_imem_rdata(i_imem_rdata),
+        .i_mem_ready(i_imem_ready),
+        .i_mem_valid(i_imem_valid),
+        .i_mem_rdata(i_imem_rdata),
         .i_req_addr(icache_req_addr),
         .i_req_ren(icache_req_ren),
         .i_req_wen(1'b0),
         .i_req_mask(4'b1111),
         .i_req_wdata(32'b0),
-        .o_imem_addr(o_imem_raddr),
-        .o_imem_ren(o_imem_ren),
-        .o_imem_wen(),
-        .o_imem_wdata(),
+        .o_mem_addr(o_imem_raddr),
+        .o_mem_ren(o_imem_ren),
+        .o_mem_wen(),
+        .o_mem_wdata(),
         .o_busy(icache_busy),
         .o_res_rdata(icache_rdata)
     );
@@ -572,21 +577,21 @@ module hart #(
     );
 
     //D-Cache
-    D_Cache u_dcache(
+    cache u_dcache(
         .i_clk(i_clk),
         .i_rst(i_rst),
-        .i_dmem_ready(i_dmem_ready),
-        .i_dmem_valid(i_dmem_valid),
-        .i_dmem_rdata(i_dmem_rdata),
+        .i_mem_ready(i_dmem_ready),
+        .i_mem_valid(i_dmem_valid),
+        .i_mem_rdata(i_dmem_rdata),
         .i_req_addr(dcache_req_addr),
         .i_req_ren(dcache_req_ren),
         .i_req_wen(dcache_req_wen),
         .i_req_mask(dcache_req_mask),
         .i_req_wdata(dcache_req_wdata),
-        .o_dmem_addr(o_dmem_addr),
-        .o_dmem_ren(o_dmem_ren),
-        .o_dmem_wen(o_dmem_wen),
-        .o_dmem_wdata(o_dmem_wdata),
+        .o_mem_addr(o_dmem_addr),
+        .o_mem_ren(o_dmem_ren),
+        .o_mem_wen(o_dmem_wen),
+        .o_mem_wdata(o_dmem_wdata),
         .o_busy(dcache_busy),
         .o_res_rdata(dcache_rdata)
     );

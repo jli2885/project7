@@ -41,10 +41,10 @@ module IF #(
 
     assign o_imem_ren = request_fire;
 
-    assign miss_complete = request_pending && !i_imem_busy;
+    //assign miss_complete = request_pending && !i_imem_busy;
 
     // Instruction Memory Response
-    assign response_fire = request_pending && i_imem_valid;
+    //assign response_fire = request_pending && i_imem_busy;
 
     assign miss_complete = request_pending && !i_imem_busy;
 
@@ -78,7 +78,7 @@ module IF #(
                 request_pending <= 1'b0;
                 discard_response <= 1'b0;
             end else if (PCsrc) begin
-                request_pending <= 1'b0;
+                //request_pending <= 1'b0;
                 discard_response <= 1'b1;
             end
         end else begin
