@@ -95,7 +95,191 @@ module cache (
     reg [1:0] valid [DEPTH - 1:0];
     reg       lru   [DEPTH - 1:0];
 
-    // Fill in your implementation here.
+    // enum states
+    localparam  IDLE = 3'd0, 
+                LOOKUP = 3'd1, 
+                FETCH = 3'd2,
+                UPDATE_CACHE = 3'd3, 
+                WRITE_MEM = 3'd4;
+    
+    // Info and data of cache
+    reg [2:0] state, next_state;
+    reg [31:0] saved_addr, saved_wdata;
+    reg [3:0] saved_mask;
+    reg saved_write, saved_way;
+    reg [2:0] fetch_count;
+    reg [1:0] fill_word;
+    reg [31:0] wb_addr [0:1];
+    reg [31:0] wb_data [0:1];
+    reg wb_head, wb_tail;
+    reg [1:0] wb_count;
+    wire wb_valid, wb_full;
+
+
+    wire [31:0] lookup_addr;
+    wire [T-1:0] tag;
+    wire [S-1:0] idx;
+    wire [1:0] word_idx;
+    wire hit0;
+    wire hit1;
+    wire hit;
+    wire read_hit;
+    wire write_hit;
+    wire write_hit_done;
+    wire victim;
+    wire [31:0] hit_data;
+    wire [31:0] saved_data;
+    wire request;
+    wire capture;
+    wire miss;
+    wire lookup_miss;
+    wire start_refill;
+    wire word_received;
+    wire fetch_done;
+    wire mem_write_done;
+    wire write_done;
+    wire write_way;
+    wire wb_pop;
+    wire wb_push;
+    wire direct_write;
+    wire commit_line;
+    wire used;
+    wire used_way;
+    wire [31:0] old_data;
+    wire [31:0] new_data;
+    wire [3:0] write_mask;
+    wire [31:0] merged_data;
+    
+
+    assign lookup_addr = (state == IDLE) ? i_req_addr : saved_addr;
+    assign tag = lookup_addr[31:9];
+    assign idx = lookup_addr[8:4];
+    assign word_idx = lookup_addr[3:2];
+    assign hit0 = valid[idx][0] && (tags0[idx] == tag);
+    assign hit1 = valid[idx][1] && (tags1[idx] == tag);
+    assign hit = hit0 || hit1;
+    assign read_hit = (state == IDLE) && i_req_ren && hit;
+    assign write_hit = (state == IDLE) && i_req_wen && hit;
+    assign write_hit_done = write_hit && (!wb_full || wb_pop);
+    assign victim = !valid[idx][0] ? 1'b0 : !valid[idx][1] ? 1'b1 : ~lru[idx];
+    assign hit_data = hit0 ? datas0[idx][word_idx] : datas1[idx][word_idx];
+    assign saved_data = saved_way ? datas1[idx][word_idx] : datas0[idx][word_idx];
+    assign request = i_req_ren || i_req_wen;
+    assign capture = miss || (write_hit && !write_hit_done);
+    assign miss = (state == IDLE) && request && !hit;
+    assign lookup_miss = state == LOOKUP && !hit;
+    assign start_refill = miss || lookup_miss;
+    assign word_received = (state == FETCH) && i_mem_valid &&
+                           (fetch_count > {1'b0, fill_word});
+    assign fetch_done = word_received && fill_word == 2'd3;
+    assign mem_write_done = !i_rst && (state == WRITE_MEM) && !wb_valid && i_mem_ready;
+    assign write_done = write_hit_done || mem_write_done;
+    assign write_way = (state == IDLE) ? hit1 : saved_way;
+    assign wb_valid = (wb_count != 2'd0);
+    assign wb_full = (wb_count == 2'd2);
+    assign wb_pop = wb_valid && i_mem_ready && !i_rst;
+    assign direct_write = write_hit && !wb_valid && i_mem_ready;
+    assign wb_push =write_hit_done && !direct_write;
+    assign commit_line = fetch_done;
+    assign used = read_hit || write_hit_done || ((state == LOOKUP) && hit && !saved_write) || commit_line || mem_write_done;
+    assign used_way = (commit_line || mem_write_done) ? saved_way : hit1;
+    assign old_data = (state == IDLE) ? hit_data : saved_data;
+    assign new_data = (state == IDLE) ? i_req_wdata : saved_wdata;
+    assign write_mask = (state == IDLE) ? i_req_mask : saved_mask;
+    assign merged_data = {
+        write_mask[3] ? new_data[31:24] : old_data[31:24],
+        write_mask[2] ? new_data[23:16] : old_data[23:16],
+        write_mask[1] ? new_data[15:8]  : old_data[15:8],
+        write_mask[0] ? new_data[7:0]   : old_data[7:0]
+    };
+
+    assign o_busy = !i_rst && ((state != IDLE) || capture);
+    assign o_res_rdata = hit ? hit_data : 32'b0;
+    assign o_mem_ren = !i_rst && i_mem_ready && (state == FETCH) && (fetch_count != 3'd4) && !wb_valid;
+    assign o_mem_wen = !i_rst && i_mem_ready && (wb_valid || (state == WRITE_MEM) || (write_hit && !wb_valid));
+    assign o_mem_addr = wb_valid ? wb_addr[wb_head] : (state == FETCH) ? {saved_addr[31:4], fetch_count[1:0], 2'b00} :
+                                                      (state == WRITE_MEM) ? saved_addr : i_req_addr;
+    assign o_mem_wdata = wb_valid ? wb_data[wb_head] : merged_data;
+
+    // FSM
+    always @(*) begin
+        case (state)
+            IDLE: 
+                next_state = miss ? FETCH : (capture ? LOOKUP : IDLE);
+            LOOKUP: 
+                next_state = hit ? (saved_write ? WRITE_MEM : IDLE) : FETCH;
+            FETCH: 
+                next_state = fetch_done ? (saved_write ? WRITE_MEM : IDLE) : FETCH;
+            UPDATE_CACHE: 
+                next_state = saved_write ? WRITE_MEM : IDLE;
+            WRITE_MEM: 
+                next_state = mem_write_done ? IDLE : WRITE_MEM;
+            default: 
+                next_state = IDLE;
+        endcase
+    end
+
+    // generate the part of cache table: valid, lru
+    genvar g;
+    generate
+        for (g = 0; g < DEPTH; g = g + 1) begin : metadata_ctrl
+            localparam [S-1:0] SET_INDEX = g;
+            wire selected = (idx == SET_INDEX);
+            always @(posedge i_clk) begin
+                valid[g][0] <= i_rst ? 1'b0 : (start_refill && selected && !victim) ? 1'b0 :
+                                              (commit_line && selected && !saved_way) ? 1'b1 : valid[g][0];
+                valid[g][1] <= i_rst ? 1'b0 : (start_refill && selected && victim) ? 1'b0 : 
+                                              (commit_line && selected && saved_way) ? 1'b1 : valid[g][1];
+                lru[g] <= i_rst ? 1'b0 : (used && selected) ? used_way : lru[g];
+            end
+        end
+    endgenerate
+
+    // Data initialization and updates
+    always @(posedge i_clk) begin
+        if (i_rst) begin
+            state <= IDLE;
+            saved_addr <= 32'b0;
+            saved_wdata <= 32'b0;
+            saved_mask <= 4'b0;
+            saved_write <= 1'b0;
+            saved_way <= 1'b0;
+            fetch_count <= 3'd0;
+            fill_word <= 2'b0;
+            wb_head <= 1'b0;
+            wb_tail <= 1'b0;
+            wb_count <= 2'd0;
+        end else begin
+            state <= next_state;
+            saved_addr <= capture ? i_req_addr : saved_addr;
+            saved_wdata <= capture ? i_req_wdata : saved_wdata;
+            saved_mask <= capture ? i_req_mask : saved_mask;
+            saved_write <= capture ? i_req_wen : saved_write;
+            saved_way <= miss ? victim : (state == LOOKUP) ? (hit ? hit1 : victim) : saved_way;
+            fill_word <= start_refill ? 2'd0 : (word_received && !fetch_done) ? fill_word + 2'd1 : fill_word;
+            wb_head <= wb_pop ? ~wb_head : wb_head;
+            wb_tail <= wb_push ? ~wb_tail : wb_tail;
+            wb_count <= (wb_push && !wb_pop) ? wb_count + 2'd1 :
+                        (wb_pop && !wb_push) ? wb_count - 2'd1 : wb_count;
+            if (wb_push) begin
+                wb_addr[wb_tail] <= i_req_addr;
+                wb_data[wb_tail] <= merged_data;
+            end
+            fetch_count <= start_refill ? 3'd0 : o_mem_ren ? fetch_count + 3'd1 : fetch_count;
+            if (word_received && !saved_way) 
+                datas0[idx][fill_word] <= i_mem_rdata;
+            if (word_received && saved_way) 
+                datas1[idx][fill_word] <= i_mem_rdata;
+            if (commit_line && !saved_way)
+                tags0[idx] <= tag;
+            if (commit_line && saved_way)
+                tags1[idx] <= tag;
+            if (write_done && !write_way)
+                datas0[idx][word_idx] <= merged_data;
+            if (write_done && write_way)
+                datas1[idx][word_idx] <= merged_data;
+        end
+    end
 endmodule
 
 `default_nettype wire
